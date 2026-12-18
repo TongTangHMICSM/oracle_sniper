@@ -67,3 +67,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow disable oci-sniper.yml --repo "${{ github.repository }}"
+      - name: Queue next attempt if no instance yet
+        if: success() && steps.snipe.outputs.done != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh workflow run oci-sniper.yml
+          --repo "${{ github.repository }}"
+          --ref "${{ github.ref_name }}"
