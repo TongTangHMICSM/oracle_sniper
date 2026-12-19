@@ -1,73 +1,66 @@
-name: OCI A1 Sniper
-
-# Safe for public repos:
-#  - every account-specific value is a SECRET (secrets are masked in logs, vars are not)
-#  - no pull_request trigger, so forks can never get the secrets
-#  - the script redacts OCIDs / IPs / emails from everything it prints
-
+name: OCI A1 Resizer
+# Companion workflow for oracle_resizer.py.
+# Use this instead of the launch workflow when you already have an instance
+# and want to keep retrying an OCPU/memory resize until Oracle accepts it.
+#
+# Optional repository variable:
+#   TARGET_OCPUS       default 2
+#   TARGET_MEMORY_GBS  default 12
+# Optional repository secret:
+#   OCI_INSTANCE_OCID  pin the exact instance; otherwise DISPLAY_NAME is used
+#
+# Logs are public: credentials are passed only through GitHub secrets, and
+# oracle_resizer.py redacts OCIDs, IPs, emails, fingerprints and URLs.
 on:
   schedule:
-    # Every 15 min. GitHub cron is best-effort and can start a few minutes late.
+    # GitHub cron is best effort; the queue-next-run step is the main handoff.
     - cron: "*/15 * * * *"
   workflow_dispatch:
-
 permissions:
   contents: read
-  actions: write # lets the job disable this workflow after success
-
+  actions: write # needed to disable the workflow and to dispatch the next run
 concurrency:
   group: oci-sniper
   cancel-in-progress: false
-
 jobs:
-  snipe:
+  resize:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
-
       - run: pip install -r requirements.txt
-
-      - name: Try to launch instance
+      - name: Try to resize instance
         id: snipe
         env:
-          # --- secrets (account specific, never visible in logs) ---
+          # --- account credentials (secrets, never printed) ---
           OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
           OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
           OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
           OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
           OCI_KEY_PASSPHRASE: ${{ secrets.OCI_KEY_PASSPHRASE }}
+          OCI_INSTANCE_OCID: ${{ secrets.OCI_INSTANCE_OCID }}
           OCI_COMPARTMENT_OCID: ${{ secrets.OCI_COMPARTMENT_OCID }}
-          OCI_SUBNET_OCID: ${{ secrets.OCI_SUBNET_OCID }}
-          OCI_IMAGE_OCID: ${{ secrets.OCI_IMAGE_OCID }}
-          OCI_AVAILABILITY_DOMAIN: ${{ secrets.OCI_AVAILABILITY_DOMAIN }}
-          SSH_PUBLIC_KEY: ${{ secrets.SSH_PUBLIC_KEY }}
-          SMTP_USER: ${{ secrets.SMTP_USER }}
-          SMTP_PASS: ${{ secrets.SMTP_PASS }}
-          EMAIL_TO: ${{ secrets.EMAIL_TO }}
-          # --- optional tuning (not secret, visible in logs) ---
+          # --- optional tuning (repository variables; not secret) ---
           OCI_REGION: ${{ vars.OCI_REGION }}
-          SHAPE: ${{ vars.SHAPE }}
-          SHAPE_CONFIGS: ${{ vars.SHAPE_CONFIGS }}
-          BOOT_VOLUME_GB: ${{ vars.BOOT_VOLUME_GB }}
           DISPLAY_NAME: ${{ vars.DISPLAY_NAME }}
+          SHAPE: ${{ vars.SHAPE }}
+          TARGET_OCPUS: ${{ vars.TARGET_OCPUS }}
+          TARGET_MEMORY_GBS: ${{ vars.TARGET_MEMORY_GBS }}
           RUN_MINUTES: ${{ vars.RUN_MINUTES }}
           RETRY_INTERVAL_SECONDS: ${{ vars.RETRY_INTERVAL_SECONDS }}
-        run: python oracle_sniper.py
-
-      - name: Disable this workflow (instance obtained)
+        run: python oracle_resizer.py
+      - name: Disable this workflow (target shape obtained)
         if: steps.snipe.outputs.done == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow disable oci-sniper.yml --repo "${{ github.repository }}"
-      - name: Queue next attempt if no instance yet
+      - name: Queue next attempt if target shape not yet obtained
         if: success() && steps.snipe.outputs.done != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
